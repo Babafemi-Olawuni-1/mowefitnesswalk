@@ -4,6 +4,7 @@
  * Replaces PHP mail(). The provider is chosen purely by configuration:
  *
  *   MAIL_PROVIDER=smtp     -> nodemailer against SMTP_HOST
+ *   MAIL_PROVIDER=brevo    -> Brevo transactional email API
  *   MAIL_PROVIDER=resend   -> Resend HTTP API
  *   MAIL_PROVIDER=log      -> no-op that only writes to the log (default)
  *
@@ -77,6 +78,37 @@ async function sendViaResend({ to, subject, html, attachments }) {
   return payload?.id ?? null;
 }
 
+async function sendViaBrevo({ to, subject, html, attachments }) {
+  const content = (attachments ?? []).map((attachment) => ({
+    name: attachment.filename,
+    content: Buffer.from(attachment.content).toString('base64'),
+  }));
+
+  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      'api-key': config.BREVO_API_KEY,
+      'Content-Type': 'application/json',
+    },
+    signal: AbortSignal.timeout(30_000),
+    body: JSON.stringify({
+      sender: { email: config.SMTP_FROM, name: config.SMTP_FROM_NAME },
+      to: [{ email: to }],
+      subject,
+      htmlContent: html,
+      attachment: content,
+    }),
+  });
+
+  if (!response.ok) {
+    const body = await response.text().catch(() => '');
+    throw new Error(`Brevo responded ${response.status}: ${body.slice(0, 300)}`);
+  }
+
+  const payload = await response.json().catch(() => ({}));
+  return payload?.messageId ?? null;
+}
+
 async function sendViaLog({ to, subject, html }) {
   logger.info({ to, subject, bytes: html?.length ?? 0 }, '[mail:log] email not sent');
   return 'logged';
@@ -101,6 +133,12 @@ export async function send({ to, subject, html, attachments = [] }) {
       const id = await sendViaResend(payload);
       logger.info({ to, subject, messageId: id }, 'email sent via Resend');
       return { ok: true, messageId: id };
+    }
+
+    if (config.MAIL_PROVIDER === 'brevo') {
+      const messageId = await sendViaBrevo(payload);
+      logger.info({ to, subject, messageId }, 'email sent via Brevo');
+      return { ok: true, messageId };
     }
 
     const messageId = await sendViaLog(payload);

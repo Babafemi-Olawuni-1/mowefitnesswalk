@@ -57,7 +57,8 @@ const schema = z.object({
   APP_TIMEZONE: z.string().default('Africa/Lagos'),
   ADMIN_EMAILS: csvList([]),
 
-  MAIL_PROVIDER: z.enum(['smtp', 'resend', 'log']).default('log'),
+  MAIL_PROVIDER: z.enum(['smtp', 'brevo', 'resend', 'log']).default('log'),
+  BREVO_API_KEY: z.string().optional(),
   RESEND_API_KEY: z.string().optional(),
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().int().positive().default(587),
@@ -105,6 +106,12 @@ if (raw.MAIL_PROVIDER === 'smtp' && !(raw.SMTP_HOST && raw.SMTP_FROM)) {
 if (raw.MAIL_PROVIDER === 'resend' && !raw.RESEND_API_KEY) {
   // eslint-disable-next-line no-console
   console.error('[config] MAIL_PROVIDER=resend requires RESEND_API_KEY');
+  throw new Error('Invalid environment configuration');
+}
+
+if (raw.MAIL_PROVIDER === 'brevo' && !(raw.BREVO_API_KEY && raw.SMTP_FROM)) {
+  // eslint-disable-next-line no-console
+  console.error('[config] MAIL_PROVIDER=brevo requires BREVO_API_KEY and SMTP_FROM');
   throw new Error('Invalid environment configuration');
 }
 
