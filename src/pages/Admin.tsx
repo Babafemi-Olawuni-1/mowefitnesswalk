@@ -73,7 +73,10 @@ export default function AdminPage() {
 
   const [emailSubject, setEmailSubject] = useState('');
   const [emailMessage, setEmailMessage] = useState('');
-  const [emailTarget, setEmailTarget] = useState<'all' | 'registered' | 'verified'>('all');
+  const [emailTarget, setEmailTarget] = useState<'all' | 'registered' | 'verified' | 'selected'>('all');
+  const [emailRecipients, setEmailRecipients] = useState<Participant[]>([]);
+  const [selectedEmailRecipientIds, setSelectedEmailRecipientIds] = useState<number[]>([]);
+  const [emailRecipientsLoading, setEmailRecipientsLoading] = useState(false);
   const [emailSending, setEmailSending] = useState(false);
 
   const scannerVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -88,6 +91,8 @@ export default function AdminPage() {
     setToken(null);
     setStats(null);
     setParticipants([]);
+    setEmailRecipients([]);
+    setSelectedEmailRecipientIds([]);
     setSponsors([]);
     setAdmins([]);
     setGalleryItems([]);
@@ -339,17 +344,59 @@ export default function AdminPage() {
     }
   };
 
+  const handleEmailTargetChange = async (target: 'all' | 'registered' | 'verified' | 'selected') => {
+    setEmailTarget(target);
+    if (target !== 'selected' || emailRecipients.length > 0 || emailRecipientsLoading) return;
+
+    setEmailRecipientsLoading(true);
+    try {
+      const firstPage = await api.participants(1);
+      const remainingPages = await Promise.all(
+        Array.from({ length: firstPage.last_page - 1 }, (_, index) => api.participants(index + 2))
+      );
+      const recipients = [firstPage, ...remainingPages]
+        .flatMap((page) => page.data as Participant[])
+        .filter((participant) => participant.email?.trim());
+      setEmailRecipients(recipients);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unable to load email recipients');
+    } finally {
+      setEmailRecipientsLoading(false);
+    }
+  };
+
+  const toggleAllEmailRecipients = () => {
+    const allSelected =
+      emailRecipients.length > 0 &&
+      emailRecipients.every((participant) => selectedEmailRecipientIds.includes(participant.id));
+    setSelectedEmailRecipientIds(allSelected ? [] : emailRecipients.map((participant) => participant.id));
+  };
+
+  const toggleEmailRecipient = (participantId: number) => {
+    setSelectedEmailRecipientIds((current) =>
+      current.includes(participantId)
+        ? current.filter((id) => id !== participantId)
+        : [...current, participantId]
+    );
+  };
+
   const handleSendEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!emailSubject.trim() || !emailMessage.trim()) {
       setError('Subject and message are required.');
       return;
     }
+    if (emailTarget === 'selected' && selectedEmailRecipientIds.length === 0) {
+      setError('Select at least one participant to email.');
+      return;
+    }
     setEmailSending(true);
     try {
-      const result = await api.sendEmail({ subject: emailSubject, message: emailMessage, target: emailTarget });
+      const target = emailTarget === 'selected' ? selectedEmailRecipientIds : emailTarget;
+      const result = await api.sendEmail({ subject: emailSubject, message: emailMessage, target });
       setEmailSubject('');
       setEmailMessage('');
+      setSelectedEmailRecipientIds([]);
       setError(`Email sent to ${result.sent} participant(s). Failed: ${result.failed}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to send email');
@@ -853,13 +900,58 @@ export default function AdminPage() {
                 </label>
                 <label className="block">
                   <span className="text-xs uppercase tracking-widest text-gray-400">Target</span>
-                  <select value={emailTarget} onChange={(e) => setEmailTarget(e.target.value as 'all' | 'registered' | 'verified')} className="mt-2 w-full rounded-xl border border-white/10 bg-black px-4 py-3">
+                  <select
+                    value={emailTarget}
+                    onChange={(e) => void handleEmailTargetChange(e.target.value as 'all' | 'registered' | 'verified' | 'selected')}
+                    className="mt-2 w-full rounded-xl border border-white/10 bg-black px-4 py-3"
+                  >
                     <option value="all">All Participants</option>
                     <option value="registered">Registered Only</option>
                     <option value="verified">Verified Only</option>
+                    <option value="selected">Select Participants</option>
                   </select>
                 </label>
-                <button type="submit" disabled={emailSending} className="w-full rounded-full bg-[#22C55E] text-[#0B0B0B] font-black py-3 hover:bg-[#16A34A] hover:text-white transition-colors disabled:opacity-50">
+                {emailTarget === 'selected' && (
+                  <div className="rounded-xl border border-white/10 bg-black/40 p-4">
+                    {emailRecipientsLoading ? (
+                      <p className="text-sm text-gray-400">Loading participants...</p>
+                    ) : emailRecipients.length === 0 ? (
+                      <p className="text-sm text-gray-400">No participants with email addresses found.</p>
+                    ) : (
+                      <>
+                        <label className="flex items-center gap-3 border-b border-white/10 pb-3 text-sm font-bold">
+                          <input
+                            type="checkbox"
+                            checked={emailRecipients.every((participant) => selectedEmailRecipientIds.includes(participant.id))}
+                            onChange={toggleAllEmailRecipients}
+                            className="h-4 w-4 accent-[#22C55E]"
+                          />
+                          Select all ({emailRecipients.length})
+                        </label>
+                        <p className="py-2 text-xs text-gray-400">
+                          {selectedEmailRecipientIds.length} participant(s) selected
+                        </p>
+                        <div className="max-h-64 space-y-1 overflow-y-auto">
+                          {emailRecipients.map((participant) => (
+                            <label key={participant.id} className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 text-sm hover:bg-white/5">
+                              <input
+                                type="checkbox"
+                                checked={selectedEmailRecipientIds.includes(participant.id)}
+                                onChange={() => toggleEmailRecipient(participant.id)}
+                                className="h-4 w-4 accent-[#22C55E]"
+                              />
+                              <span className="min-w-0">
+                                <span className="block truncate text-white">{participant.full_name || 'Unnamed participant'}</span>
+                                <span className="block truncate text-xs text-gray-400">{participant.email}</span>
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+                <button type="submit" disabled={emailSending || emailRecipientsLoading} className="w-full rounded-full bg-[#22C55E] text-[#0B0B0B] font-black py-3 hover:bg-[#16A34A] hover:text-white transition-colors disabled:opacity-50">
                   {emailSending ? 'Sending...' : 'Send Email'}
                 </button>
               </form>
