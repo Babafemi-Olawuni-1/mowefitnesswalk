@@ -96,7 +96,7 @@ async function sendViaBrevo({ to, subject, html, attachments }) {
       to: [{ email: to }],
       subject,
       htmlContent: html,
-      attachment: content,
+      ...(content.length > 0 ? { attachment: content } : {}),
     }),
   });
 
